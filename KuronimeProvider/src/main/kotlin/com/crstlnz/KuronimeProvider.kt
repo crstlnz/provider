@@ -1,6 +1,7 @@
 package com.crstlnz
 
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.LoadResponse.Companion.addAniListId
@@ -83,7 +84,7 @@ class KuronimeProvider : MainAPI() {
         mainUrl = getBaseUrl(req.url)
         val document = req.document
         val pageJson = document.selectFirst("script[data-page=app]")?.data()
-        val pageData = pageJson?.let { tryParseJson<InertiaPage>(it) }
+        val pageData = parseJsonSafe(pageJson, InertiaPage::class.java)
 
         val items = pageData?.props?.anime ?: pageData?.props?.latest?.all ?: emptyList()
         val home = items.mapNotNull { it.toSearchResult() }
@@ -155,14 +156,14 @@ class KuronimeProvider : MainAPI() {
         )
         mainUrl = getBaseUrl(req.url)
         val pageJson = req.document.selectFirst("script[data-page=app]")?.data()
-        val pageData = pageJson?.let { tryParseJson<InertiaPage>(it) }
+        val pageData = parseJsonSafe(pageJson, InertiaPage::class.java)
         return pageData?.props?.anime?.mapNotNull { it.toSearchResult() }
     }
 
     override suspend fun load(url: String): AnimeLoadResponse {
         val document = app.get(url).document
         val pageJson = document.selectFirst("script[data-page=app]")?.data()
-        val pageData = pageJson?.let { tryParseJson<InertiaLoadPage>(it) }
+        val pageData = parseJsonSafe(pageJson, InertiaLoadPage::class.java)
         val anime = pageData?.props?.anime
             ?: throw ErrorLoadingException("Failed to load anime data")
 
@@ -234,13 +235,28 @@ class KuronimeProvider : MainAPI() {
         return mac.doFinal().copyOf(length)
     }
 
-    private suspend inline fun <reified T> securePost(
+    private val jsonMapper = jacksonObjectMapper().configure(
+        DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
+        false
+    )
+
+    private fun <T> parseJsonSafe(json: String?, clazz: Class<T>): T? {
+        if (json.isNullOrBlank()) return null
+        return try {
+            jsonMapper.readValue(json, clazz)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun <T> securePost(
         url: String,
         feature: String,
         keyNamespace: String,
         referer: String,
         cookies: Map<String, String>,
         xsrfToken: String,
+        clazz: Class<T>,
         extraBody: Map<String, String> = emptyMap(),
     ): T? {
         val kpg = KeyPairGenerator.getInstance("EC")
@@ -258,7 +274,7 @@ class KuronimeProvider : MainAPI() {
             putAll(extraBody)
             put("k", kParam)
         }
-        val jsonBody = jacksonObjectMapper().writeValueAsString(payload)
+        val jsonBody = jsonMapper.writeValueAsString(payload)
         val body = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
 
         val respText = app.post(
@@ -274,7 +290,7 @@ class KuronimeProvider : MainAPI() {
             )
         ).text
 
-        val encrypted = tryParseJson<EncryptedPayload>(respText)
+        val encrypted = parseJsonSafe(respText, EncryptedPayload::class.java)
         if (encrypted?.v == 1 && encrypted.k != null && encrypted.n != null && encrypted.c != null) {
             val urlDecoder = Base64.getUrlDecoder()
             val srvPubRaw = urlDecoder.decode(encrypted.k)
@@ -304,9 +320,9 @@ class KuronimeProvider : MainAPI() {
             )
             cipher.updateAAD("v1:$feature".toByteArray(Charsets.UTF_8))
             val plainText = String(cipher.doFinal(urlDecoder.decode(encrypted.c)), Charsets.UTF_8)
-            return tryParseJson<T>(plainText)
+            return parseJsonSafe(plainText, clazz)
         }
-        return tryParseJson<T>(respText)
+        return parseJsonSafe(respText, clazz)
     }
 
     override suspend fun loadLinks(
@@ -320,7 +336,7 @@ class KuronimeProvider : MainAPI() {
         val keyNamespace = document.selectFirst("html")?.attr("data-key-namespace")
             ?.ifBlank { null } ?: "kuro"
         val pageJson = document.selectFirst("script[data-page=app]")?.data()
-        val pageData = pageJson?.let { tryParseJson<InertiaEpisodeLoadPage>(it) }
+        val pageData = parseJsonSafe(pageJson, InertiaEpisodeLoadPage::class.java)
         val slug = pageData?.props?.episode?.slug
             ?: data.trimEnd('/').substringAfterLast('/')
 
@@ -332,13 +348,14 @@ class KuronimeProvider : MainAPI() {
         val rawXsrf = cookies.entries.firstOrNull { it.key.endsWith("-xsrf") }?.value ?: ""
         val xsrfToken = URLDecoder.decode(rawXsrf, "UTF-8")
 
-        val stream = securePost<StreamResponse>(
+        val stream = securePost(
             url = "$mainUrl/api/v1/episodes/$slug/stream",
             feature = "stream",
             keyNamespace = keyNamespace,
             referer = data,
             cookies = cookies,
             xsrfToken = xsrfToken,
+            clazz = StreamResponse::class.java,
         ) ?: throw ErrorLoadingException("Failed to load stream data")
 
         argamaps({
@@ -368,13 +385,14 @@ class KuronimeProvider : MainAPI() {
                 val host = mirror.host ?: return@amap
                 mirror.sources.amap { source ->
                     val label = source.label ?: return@amap
-                    val mirrorResp = securePost<MirrorUrlResponse>(
+                    val mirrorResp = securePost(
                         url = "$mainUrl/api/v1/episodes/$slug/mirror",
                         feature = "mirror",
                         keyNamespace = keyNamespace,
                         referer = data,
                         cookies = cookies,
                         xsrfToken = xsrfToken,
+                        clazz = MirrorUrlResponse::class.java,
                         extraBody = mapOf(
                             "kind" to "embed",
                             "host" to host,
