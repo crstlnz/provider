@@ -80,7 +80,9 @@ subprojects {
 //        }
         val cloudstream by configurations
         val implementation by configurations
+        val testImplementation by configurations
         cloudstream("com.lagradost:cloudstream3:pre-release")
+        testImplementation(files(gradle.gradleUserHomeDir.resolve("caches/cloudstream/cloudstream/cloudstream.jar")))
 //        implementation("com.github.recloudstream.cloudstream:library:-SNAPSHOT")
         implementation(kotlin("stdlib")) // adds standard kotlin features, like listOf, mapOf etc
         implementation("com.github.Blatzar:NiceHttp:0.4.18") // http library
@@ -93,7 +95,15 @@ subprojects {
 
         implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.0")
         implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0")
+        implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
         implementation("org.mozilla:rhino:1.7.14")
+
+        testImplementation("junit:junit:4.13.2")
+        testImplementation("org.robolectric:robolectric:4.15.1")
+        testImplementation("dev.whyoleg.cryptography:cryptography-provider-jdk:0.4.0")
+        implementation("io.ktor:ktor-client-core:2.3.12")
+        implementation("io.ktor:ktor-client-okhttp:2.3.12")
+        implementation("io.ktor:ktor-http:2.3.12")
     }
 }
 
